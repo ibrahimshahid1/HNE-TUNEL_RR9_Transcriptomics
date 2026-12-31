@@ -8,6 +8,5 @@ implicitly.  All command-line arguments are forwarded to
 
 from run_corrected_suite import main
 
-
 if __name__ == "__main__":
     raise SystemExit(main())

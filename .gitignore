@@ -16,10 +16,23 @@ __pycache__/
 .venv-*/
 .cache/
 
-# Downloaded source data and generated analyses
-data/
-results/
-
-# Keep directory-level documentation if added later
-!data/README.md
-!results/README.md
+# Local inputs, per-run artifacts and scratch work
+/data/
+/tmp/
+/results/*
+!/results/comparison/
+!/results/corrected/
+!/results/replay/
+!/results/notebook/
+!/results/sensitivity/
+/results/corrected/*
+!/results/corrected/suite_performance.csv
+!/results/corrected/suite_manifest.json
+/results/replay/*
+!/results/replay/manifest.json
+!/results/replay/comparison.csv
+!/results/replay/consensus_genes.csv
+/results/notebook/*
+!/results/notebook/summary.json
+/results/sensitivity/*
+!/results/sensitivity/adjusted_seeds.csv

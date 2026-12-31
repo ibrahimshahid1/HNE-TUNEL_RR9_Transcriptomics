@@ -18,3 +18,9 @@ train/test split, and using the test set for RFE and permutation importance.
 Those behaviors are preserved here only so the publication-era computation is
 auditable. The corrected workflow under `src/corrected_analysis.py` does not
 use them.
+
+## Distinct historical sources
+
+- The Python snapshot above and its settings predate the supplied npj notebook. The latter adds a final coefficient filter. The supplied notebook is an external input to `scripts/extract_notebook_results.py`.
+- `paper_reference.json` records the DOI, PDF digest, named model families on p. 3 and gene symbols by table heading on pp. 4–6.
+- `pipeline/` preserves the former numbered scripts 02–05 and their supporting modules together. This older modular implementation defaults to STAR and HNE `sumEC`. It has separate dependencies such as PyBioMart, PyDESeq2 and MyGene and can issue live requests. It is excluded from the installed package. For a numerical replay use the top-level `scripts/replay_notebook.py`.

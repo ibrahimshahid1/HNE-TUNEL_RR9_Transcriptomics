@@ -1,0 +1,17 @@
+{
+  "doi": "10.1038/s41526-026-00625-w",
+  "pdf_sha256": "3a8db0ad8f6ca9bcdec7841bee5b1cc601bd0b178418d47a918def71255c5449",
+  "provenance": "Model names from Results, p. 3. Gene symbols transcribed by table heading, pp. 4-6. No exact scores inferred from box plots.",
+  "hne": {
+    "outcome": "denEC",
+    "models_named_above_0.9": ["linear", "lasso", "ridge"],
+    "table": 1,
+    "genes": ["Anp32a", "Arl6ip1", "Atf4", "B2m", "Chgb", "Cnga1", "Cox7b", "Cplx1", "Efemp1", "Gpnmb", "Hint1", "Hnrnpa2b1", "Hnrnph1", "Hsp90ab1", "Hspb6", "Ldhb", "Mrpl34", "mt-Nd1", "Nr2e3", "Pcare", "Selenow", "Snap25", "Sncb", "Syn1", "Trf", "Uqcr10", "Vsnl1"]
+  },
+  "tunel": {
+    "outcome": "Density_EC",
+    "models_named_above_0.9": ["linear", "elasticnet", "svr"],
+    "table": 2,
+    "genes": ["Ddit4", "Gabarapl1", "Ip6k2", "Mgarp", "Nrl", "Pdzph1", "Reep6", "Rom1", "Slc24a1", "Tcf20", "Vtn"]
+  }
+}

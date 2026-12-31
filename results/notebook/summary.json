@@ -1,0 +1,42 @@
+{
+  "notebook_sha256": "c18e271f230511587c3123185d357a478a112a3307d7eb7eb288bf4eaf60632c",
+  "source": "Saved stdout only. No cells executed. Cell indices start at zero.",
+  "scores": "Cell 55 prints two-decimal test metrics, six-decimal pairs and median leave-two-out R². Cell 59 gives full precision only for retained R² > 0.9. Blanks mean excluded.",
+  "splits": "Cell 55 Welch p uses duplicated rows. Overlap is inferred from distinct paired outcomes. A test value present once has a counterpart in the initial training split, before leave-two-out.",
+  "genes": "Cell 56 per-seed majorities, cell 57 union, cells 71 and 72 final sets filtered by the first coefficient lists only (linear regression seed 2, cells 64, 66, 68, 70).",
+  "aggregates": "Computed over all printed model-seed scores per assay. MAEs pool printed pairs from five models by inferred split overlap. Repeated splits are dependent.",
+  "assays": {
+    "hne": {
+      "fits": 60,
+      "retained": 15,
+      "retained_median_r2": 0.968068708392073,
+      "mean_r2": 0.4413333333333333,
+      "median_r2": 0.485,
+      "min_r2": -0.27,
+      "max_r2": 1.0,
+      "median_rmse": 4.355,
+      "test_rows_per_model": 84,
+      "rows_with_counterpart_per_model": 68,
+      "mae_with_training_counterpart": 2.4904640058823526,
+      "mae_without_training_counterpart": 7.069331975,
+      "majority_genes": 30,
+      "final_genes": 28
+    },
+    "tunel": {
+      "fits": 60,
+      "retained": 10,
+      "retained_median_r2": 0.9216068967947737,
+      "mean_r2": 0.3506666666666666,
+      "median_r2": 0.275,
+      "min_r2": -0.71,
+      "max_r2": 1.0,
+      "median_rmse": 14.56,
+      "test_rows_per_model": 96,
+      "rows_with_counterpart_per_model": 68,
+      "mae_with_training_counterpart": 7.6778308882352935,
+      "mae_without_training_counterpart": 17.735254285714287,
+      "majority_genes": 16,
+      "final_genes": 16
+    }
+  }
+}

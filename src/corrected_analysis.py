@@ -1,8 +1,8 @@
-"""Leakage-free, subject-level analysis for the RR-9 retinal datasets.
+"""Nested, subject-level analysis for the RR-9 retinal datasets.
 
 The publication-era notebook is retained under ``legacy/``.  This module is a
 separate implementation whose unit of analysis is one biological mouse.  STAR
-and RSEM are evaluated as independent sensitivity analyses and are never
+and RSEM are evaluated as separate sensitivity analyses and are never
 stacked as additional animals.
 """
 
@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import re
+import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,16 +21,17 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import pearsonr, spearmanr
+from joblib import Parallel, delayed
+from scipy.stats import pearsonr, rankdata, spearmanr
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import GridSearchCV, KFold, LeaveOneOut
+from sklearn.model_selection import KFold, LeaveOneOut, ParameterGrid
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
-
 
 RNA_FILES = {
     "star": "255_rna_seq_STAR_Unnormalized_Counts.csv",
@@ -122,7 +124,7 @@ class AdaptiveSelectKBest(BaseEstimator, TransformerMixin):
         return self.selector_.get_support()
 
 
-class ConditionAdjustedRegressor(BaseEstimator, RegressorMixin):
+class ConditionAdjustedRegressor(RegressorMixin, BaseEstimator):
     """Fit expression to outcome residuals after a training-only condition model.
 
     Column zero of X is the binary flight condition; all remaining columns are
@@ -187,6 +189,8 @@ def load_cached_dataset(
     outcome: str,
     quantification: str,
     gtf_path: str | Path | None = None,
+    *,
+    annotations: dict[str, dict[str, str]] | None = None,
 ) -> tuple[AnalysisDataset, dict[str, dict[str, str]]]:
     """Load cached inputs and align one unique expression row per mouse."""
 
@@ -215,6 +219,8 @@ def load_cached_dataset(
     phenotype_values = phenotype[["Source Name", outcome]].copy()
     phenotype_values[outcome] = pd.to_numeric(phenotype_values[outcome], errors="coerce")
     phenotype_values = phenotype_values.dropna(subset=[outcome])
+    if not np.isfinite(phenotype_values[outcome]).all():
+        raise ValueError("Phenotype values must be finite")
     within_subject_unique = phenotype_values.groupby("Source Name")[outcome].nunique()
     if (within_subject_unique > 1).any():
         offenders = list(within_subject_unique[within_subject_unique > 1].index)
@@ -223,6 +229,9 @@ def load_cached_dataset(
 
     gene_column = counts.columns[0]
     counts[gene_column] = counts[gene_column].astype(str).map(_strip_gene_version)
+    measurements = counts.iloc[:, 1:].to_numpy(dtype=float)
+    if not np.isfinite(measurements).all() or np.any(measurements < 0):
+        raise ValueError("RNA counts must be finite and nonnegative")
     counts = counts.groupby(gene_column, as_index=False).sum(numeric_only=True)
 
     required_meta = {"Source Name", "Sample Name", "Factor Value[Spaceflight]"}
@@ -237,6 +246,11 @@ def load_cached_dataset(
     ].copy()
     aligned = aligned.merge(phenotype_values, on="Source Name", how="inner", validate="many_to_one")
 
+    if aligned["Sample Name"].duplicated().any():
+        raise ValueError("An RNA sample maps to multiple metadata rows")
+    conditions = set(aligned["Factor Value[Spaceflight]"])
+    if conditions != {"Space Flight", "Ground Control"}:
+        raise ValueError(f"Expected both spaceflight conditions, found {conditions}")
     duplicate_subjects = aligned["Source Name"].duplicated(keep=False)
     if duplicate_subjects.any():
         duplicate_rows = aligned.loc[duplicate_subjects, ["Source Name", "Sample Name"]]
@@ -252,9 +266,11 @@ def load_cached_dataset(
     gene_ids = counts[gene_column].astype(str).to_numpy()
     expression = counts[aligned["Sample Name"].tolist()].to_numpy(dtype=float).T
 
-    annotations: dict[str, dict[str, str]] = {}
     if gtf_path is not None:
+        if annotations is not None:
+            raise ValueError("Pass either a GTF path or parsed annotations")
         annotations = parse_gtf_annotations(gtf_path)
+    if annotations is not None:
         protein_mask = np.array(
             [annotations.get(gene, {}).get("biotype") == "protein_coding" for gene in gene_ids]
         )
@@ -287,7 +303,7 @@ def load_cached_dataset(
         gene_ids=tuple(map(str, gene_ids)),
         sample_table=sample_table,
     )
-    return dataset, annotations
+    return dataset, annotations or {}
 
 
 def _expression_pipeline(model: BaseEstimator, cache_dir: str | Path | None) -> Pipeline:
@@ -366,27 +382,43 @@ def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, floa
     }
 
 
+def _row_correlation(x, y):
+    x = x - x.mean(axis=1, keepdims=True)
+    y = y - y.mean(axis=1, keepdims=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return (x * y).sum(axis=1) / np.sqrt((x * x).sum(axis=1) * (y * y).sum(axis=1))
+
+
 def bootstrap_metric_intervals(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     seed: int,
     n_bootstrap: int = 2_000,
 ) -> dict[str, list[float]]:
+    """Descriptive paired resampling of fixed out-of-fold predictions, without refitting."""
+    if not n_bootstrap:
+        return {}
     rng = np.random.default_rng(seed)
-    collected: dict[str, list[float]] = defaultdict(list)
-    n = len(y_true)
-    for _ in range(n_bootstrap):
-        indices = rng.integers(0, n, n)
-        if len(np.unique(y_true[indices])) < 2:
-            continue
-        metrics = regression_metrics(y_true[indices], y_pred[indices])
-        for key, value in metrics.items():
-            if np.isfinite(value):
-                collected[key].append(value)
+    indices = rng.integers(0, len(y_true), (n_bootstrap, len(y_true)))
+    x, y = y_true[indices], y_pred[indices]
+    keep = np.ptp(x, axis=1) > 0
+    x, y = x[keep], y[keep]
+    if not len(x):
+        return {}
+    err = x - y
+    metrics = {
+        "r2": 1 - (err**2).sum(axis=1) / ((x - x.mean(axis=1, keepdims=True)) ** 2).sum(axis=1),
+        "rmse": np.sqrt((err**2).mean(axis=1)),
+        "mae": np.abs(err).mean(axis=1),
+        "pearson": _row_correlation(x, y),
+        "spearman": _row_correlation(rankdata(x, axis=1), rankdata(y, axis=1)),
+    }
+    for key in ("pearson", "spearman"):
+        metrics[key][np.ptp(y, axis=1) == 0] = np.nan
     return {
-        key: [float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))]
-        for key, values in collected.items()
-        if values
+        key: np.quantile(values[np.isfinite(values)], [0.025, 0.975]).tolist()
+        for key, values in metrics.items()
+        if np.isfinite(values).any()
     }
 
 
@@ -396,15 +428,16 @@ def permutation_pvalue(
     seed: int,
     n_permutations: int = 5_000,
 ) -> float:
-    observed = abs(_safe_correlation(spearmanr, y_true, y_pred))
-    if not np.isfinite(observed):
+    """Fixed-prediction rank shuffle diagnostic, not a permutation test of the pipeline."""
+    if not n_permutations or min(np.ptp(y_true), np.ptp(y_pred)) == 0:
         return float("nan")
+    # Norms are invariant under permutation. Half-rank dot products count ties exactly.
+    x, y = rankdata(y_true), rankdata(y_pred)
+    x -= x.mean()
+    y -= y.mean()
     rng = np.random.default_rng(seed)
-    extreme = 0
-    for _ in range(n_permutations):
-        permuted = rng.permutation(y_true)
-        statistic = abs(_safe_correlation(spearmanr, permuted, y_pred))
-        extreme += int(np.isfinite(statistic) and statistic >= observed)
+    shuffled = rng.permuted(np.broadcast_to(x, (n_permutations, len(x))), axis=1)
+    extreme = np.count_nonzero(np.abs(shuffled @ y) >= abs(x @ y))
     return float((extreme + 1) / (n_permutations + 1))
 
 
@@ -418,6 +451,83 @@ def _baseline_predictions(y: np.ndarray, condition: np.ndarray) -> dict[str, np.
     return {"mean_baseline": mean_predictions, "condition_baseline": condition_predictions}
 
 
+def _fit_outer_fold(model, grid, X, y, condition, train, test, split_seed, adjust, gene_ids):
+    """Reuse a fitted transformation only within a single inner split and feature count.
+
+    Preserve GridSearchCV candidate order, mean fold MAE and first-candidate tie
+    rule. Refit the original pipeline on the full outer training set.
+    """
+    candidates = list(ParameterGrid(grid))
+    inner = KFold(n_splits=min(5, len(train)), shuffle=True, random_state=split_seed)
+    losses = np.empty((len(candidates), inner.n_splits))
+    convergence = np.zeros_like(losses, dtype=bool)
+    for j, (fit, valid) in enumerate(inner.split(train)):
+        fit, valid = train[fit], train[valid]
+        target, offset = y[fit], 0.0
+        if adjust:
+            baseline = LinearRegression().fit(condition[fit, None], target)
+            target = target - baseline.predict(condition[fit, None])
+            offset = baseline.predict(condition[valid, None])
+
+        transformed = {}
+        for k in grid["select__k"]:
+            prep = _expression_pipeline(model, None)[:-1].set_params(select__k=k)
+            transformed[k] = prep.fit_transform(X[fit], target), prep.transform(X[valid])
+        for i, params in enumerate(candidates):
+            a, b = transformed[params["select__k"]]
+            kwargs = {
+                key.removeprefix("model__"): v
+                for key, v in params.items()
+                if key.startswith("model__")
+            }
+            with warnings.catch_warnings(record=True) as messages:
+                warnings.simplefilter("always", ConvergenceWarning)
+                fitted = clone(model).set_params(**kwargs).fit(a, target)
+            convergence[i, j] = _record_convergence(messages)
+            losses[i, j] = np.mean(np.abs(y[valid] - (offset + fitted.predict(b))))
+
+    if not np.isfinite(losses).all():
+        raise ValueError("Non-finite inner-fold prediction errors")
+    winner = losses.mean(axis=1).argmin()
+    best = candidates[winner]
+    pipeline = _expression_pipeline(model, None).set_params(**best)
+    with warnings.catch_warnings(record=True) as messages:
+        warnings.simplefilter("always", ConvergenceWarning)
+        if adjust:
+            estimator = ConditionAdjustedRegressor(pipeline)
+            X_fit = np.column_stack((condition[train], X[train]))
+            X_test = np.column_stack((condition[test], X[test]))
+            estimator.fit(X_fit, y[train])
+            pipeline = estimator.expression_pipeline_
+            prediction = estimator.predict(X_test)
+            best = {f"expression_pipeline__{key}": val for key, val in best.items()}
+        else:
+            prediction = pipeline.fit(X[train], y[train]).predict(X[test])
+    diagnostics = {
+        "inner_warnings": int(convergence.sum()),
+        "winning_inner_warnings": int(convergence[winner].sum()),
+        "outer_warning": _record_convergence(messages),
+    }
+    genes, coefficients = _selected_features(pipeline, gene_ids)
+    return (
+        prediction[0],
+        {key: _json_value(v) for key, v in best.items()},
+        genes,
+        coefficients,
+        diagnostics,
+    )
+
+
+def _record_convergence(messages):
+    failed = False
+    for item in messages:
+        if issubclass(item.category, ConvergenceWarning):
+            failed = True
+        else:
+            warnings.warn(item.message, stacklevel=2)
+    return failed
+
+
 def evaluate_dataset(
     dataset: AnalysisDataset,
     annotations: dict[str, dict[str, str]],
@@ -429,7 +539,9 @@ def evaluate_dataset(
     n_bootstrap: int = 2_000,
     n_permutations: int = 5_000,
 ) -> dict[str, Any]:
-    """Generate one untouched outer prediction per biological mouse."""
+    """Generate one outer prediction per mouse. cache_dir is accepted for compatibility."""
+    if min(n_bootstrap, n_permutations) < 0:
+        raise ValueError("Resampling counts must be nonnegative")
 
     X_expression = np.asarray(dataset.expression, dtype=float)
     y = dataset.y
@@ -443,43 +555,27 @@ def evaluate_dataset(
         selected_counts: Counter[str] = Counter()
         selected_coefficients: dict[str, list[float]] = defaultdict(list)
 
-        for fold, (train_idx, test_idx) in enumerate(outer.split(X_expression)):
-            pipeline = _expression_pipeline(model, cache_dir)
-            if adjust_condition:
-                estimator: BaseEstimator = ConditionAdjustedRegressor(pipeline)
-                X_model = np.column_stack([condition, X_expression])
-                parameter_grid = {
-                    f"expression_pipeline__{key}": value for key, value in grid.items()
-                }
-            else:
-                estimator = pipeline
-                X_model = X_expression
-                parameter_grid = grid
-
-            inner = KFold(
-                n_splits=min(5, len(train_idx)),
-                shuffle=True,
-                random_state=seed + fold + model_index * 1_000,
+        folds = Parallel(n_jobs=n_jobs)(
+            delayed(_fit_outer_fold)(
+                model,
+                grid,
+                X_expression,
+                y,
+                condition,
+                train,
+                test,
+                seed + fold + model_index * 1_000,
+                adjust_condition,
+                dataset.gene_ids,
             )
-            search = GridSearchCV(
-                estimator,
-                parameter_grid,
-                scoring="neg_mean_absolute_error",
-                cv=inner,
-                refit=True,
-                n_jobs=n_jobs,
-                error_score="raise",
-            )
-            search.fit(X_model[train_idx], y[train_idx])
-            predictions[test_idx] = search.predict(X_model[test_idx])
-            fold_parameters.append({key: _json_value(value) for key, value in search.best_params_.items()})
-
-            best_estimator = search.best_estimator_
-            fitted_pipeline = (
-                best_estimator.expression_pipeline_ if adjust_condition else best_estimator
-            )
-            selected, coefficients = _selected_features(fitted_pipeline, dataset.gene_ids)
-            for gene, coefficient in zip(selected, coefficients):
+            for fold, (train, test) in enumerate(outer.split(X_expression))
+        )
+        convergence = []
+        for fold, (prediction, params, selected, coefficients, diagnostics) in enumerate(folds):
+            predictions[fold] = prediction
+            fold_parameters.append(params)
+            convergence.append(diagnostics)
+            for gene, coefficient in zip(selected, coefficients, strict=True):
                 selected_counts[gene] += 1
                 if np.isfinite(coefficient):
                     selected_coefficients[gene].append(float(coefficient))
@@ -493,6 +589,7 @@ def evaluate_dataset(
                     "gene_id": gene,
                     "gene_symbol": annotation.get("symbol", gene),
                     "selected_folds": int(count),
+                    "nonzero_coefficient_folds": int(np.count_nonzero(coefficients)),
                     "selection_frequency": float(count / len(y)),
                     "median_coefficient": (
                         float(np.median(coefficients)) if coefficients else None
@@ -506,10 +603,11 @@ def evaluate_dataset(
             "metric_95ci": bootstrap_metric_intervals(
                 y, predictions, seed + model_index, n_bootstrap=n_bootstrap
             ),
-            "spearman_permutation_p": permutation_pvalue(
+            "fixed_prediction_shuffle_p": permutation_pvalue(
                 y, predictions, seed + model_index, n_permutations=n_permutations
             ),
             "best_parameters_by_outer_fold": fold_parameters,
+            "convergence_by_outer_fold": convergence,
             "feature_stability": stability,
         }
 
@@ -523,7 +621,7 @@ def evaluate_dataset(
             "metric_95ci": bootstrap_metric_intervals(
                 y, predictions, seed + 10_000 + baseline_index, n_bootstrap=n_bootstrap
             ),
-            "spearman_permutation_p": permutation_pvalue(
+            "fixed_prediction_shuffle_p": permutation_pvalue(
                 y,
                 predictions,
                 seed + 10_000 + baseline_index,
@@ -560,6 +658,11 @@ def evaluate_dataset(
             "outer_validation": "leave-one-biological-subject-out",
             "inner_selection_metric": "mean_absolute_error",
             "seed": seed,
+            "code_sha256": _sha256(Path(__file__)),
+            "bootstrap": n_bootstrap,
+            "permutations": n_permutations,
+            "resampling": "Descriptive only. Predictions held fixed, no refitting.",
+            "consensus": "Screened in >=50% of outer folds for >=2 models, including zero coefficients.",
         },
         "sample_table": dataset.sample_table.to_dict(orient="records"),
         "models": model_outputs,
@@ -605,13 +708,13 @@ def write_analysis_outputs(
     result: dict[str, Any],
     output_dir: str | Path,
     data_dir: str | Path,
+    gtf_path: str | Path | None = None,
 ) -> None:
     """Write machine-readable results, diagnostics, and a small QA figure."""
 
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    with (output / "analysis.json").open("w", encoding="utf-8") as handle:
-        json.dump(_json_safe(result), handle, indent=2, allow_nan=False)
+    (output / "analysis.json").unlink(missing_ok=True)
 
     analysis = result["analysis"]
     sample_table = pd.DataFrame(result["sample_table"])
@@ -621,8 +724,12 @@ def write_analysis_outputs(
         for name, details in result[family].items():
             predictions[f"prediction__{name}"] = details["predictions"]
             performance_rows.append(
-                {"type": family[:-1], "name": name, **details["metrics"],
-                 "spearman_permutation_p": details["spearman_permutation_p"]}
+                {
+                    "type": family[:-1],
+                    "name": name,
+                    **details["metrics"],
+                    "fixed_prediction_shuffle_p": details["fixed_prediction_shuffle_p"],
+                }
             )
     predictions.to_csv(output / "outer_predictions.csv", index=False)
     pd.DataFrame(performance_rows).to_csv(output / "performance.csv", index=False)
@@ -632,7 +739,10 @@ def write_analysis_outputs(
         for row in details["feature_stability"]:
             stability_rows.append({"model": model_name, **row})
     pd.DataFrame(stability_rows).to_csv(output / "gene_stability.csv", index=False)
-    pd.DataFrame(result["consensus_genes"]).to_csv(output / "consensus_genes.csv", index=False)
+    pd.DataFrame(
+        result["consensus_genes"],
+        columns=["gene_id", "gene_symbol", "stable_models", "n_stable_models"],
+    ).to_csv(output / "consensus_genes.csv", index=False)
 
     data_root = Path(data_dir)
     source_files = [
@@ -640,6 +750,8 @@ def write_analysis_outputs(
         data_root / PHENOTYPE_FILES[analysis["assay"]],
         data_root / RNA_FILES[analysis["quantification"]],
     ]
+    if gtf_path is not None:
+        source_files.append(Path(gtf_path))
     manifest = {
         "analysis": analysis,
         "source_files": [
@@ -651,6 +763,9 @@ def write_analysis_outputs(
         json.dump(manifest, handle, indent=2)
 
     _plot_predictions(predictions, output / "predicted_vs_observed.png")
+    temporary = output / "analysis.json.tmp"
+    temporary.write_text(json.dumps(_json_safe(result), indent=2, allow_nan=False))
+    temporary.replace(output / "analysis.json")
 
 
 def _plot_predictions(predictions: pd.DataFrame, output_path: Path) -> None:
@@ -667,16 +782,18 @@ def _plot_predictions(predictions: pd.DataFrame, output_path: Path) -> None:
     colors = np.where(predictions["condition"].to_numpy() == 1, "#c73e1d", "#2d5f8b")
     lower = float(min(observed.min(), predictions[prediction_columns].min().min()))
     upper = float(max(observed.max(), predictions[prediction_columns].max().max()))
-    for axis, column in zip(axes.ravel(), prediction_columns):
+    for axis, column in zip(axes.ravel(), prediction_columns, strict=False):
         predicted = predictions[column].to_numpy()
         axis.scatter(observed, predicted, c=colors, edgecolor="white", linewidth=0.6, s=48)
         axis.plot([lower, upper], [lower, upper], linestyle="--", color="0.5", linewidth=1)
         axis.set_title(column.replace("prediction__", ""))
         axis.set_xlabel("Observed")
         axis.set_ylabel("Outer-fold prediction")
-    for axis in axes.ravel()[len(prediction_columns):]:
+    for axis in axes.ravel()[len(prediction_columns) :]:
         axis.axis("off")
-    figure.suptitle("One untouched outer prediction per biological mouse")
+    figure.suptitle(
+        "Leave-one-mouse-out predictions     •     Blue = ground     /     Orange = flight"
+    )
     figure.tight_layout()
     figure.savefig(output_path, dpi=180)
     plt.close(figure)

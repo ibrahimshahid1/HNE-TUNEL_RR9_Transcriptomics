@@ -1,0 +1,42 @@
+{
+  "role": "Offline notebook prediction replay. Paired mice and pre-split outcome screening.",
+  "annotations": "Archived BioMart coding biotypes and GTF exon-union TPM.",
+  "notebook_sha256": "c18e271f230511587c3123185d357a478a112a3307d7eb7eb288bf4eaf60632c",
+  "replay_gene_votes": true,
+  "inputs_sha256": {
+    "Mus_musculus.GRCm39.115.gtf.gz": "fa45f9fed56e85d5c83e5912f88d76e277729da0761f99e33e4c88d4b08a9ec0",
+    "metadata_255.csv": "5e4bf4ea7c889c10655944408b818a079496b45e9feae8a8aec8e4d42cdcd77c",
+    "255_rna_seq_STAR_Unnormalized_Counts.csv": "45374e2131d5a3a305f97e158d79a3e1acff7c6b2b2cbe6b93c1bc241f3985ef",
+    "255_rna_seq_RSEM_Unnormalized_Counts.csv": "8793cce577e9027e0f947cc06e086f36dd8cbc92273cbd78d08fc197aecd6c00",
+    "phenotype_hne.csv": "f264928d028466c212925571e8f1c1597f14372603d70fec4de0f03cb68d71bb",
+    "phenotype_tunel.csv": "29883e1f817b9d09e1c19714b050c6535d1c211091d755937ae889197c98d270",
+    "biomart_mouse_jun2026.tsv": "02501d2ec3604fb8447b10f4eaed229b9499331b002d0effca0286c5c5783b2f"
+  },
+  "versions": {
+    "numpy": "2.5.1",
+    "pandas": "2.3.3",
+    "scipy": "1.18.0",
+    "sklearn": "1.7.2"
+  },
+  "n_overlap_split": "Test mice also in initial training pool.",
+  "n_overlap_fit": "Test mice also in replayed winning leave-two-out fit.",
+  "omitted_rows": "Zero-based positions in the full stacked, sorted matrix.",
+  "seeds": [
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    127,
+    255,
+    511,
+    1023,
+    2047,
+    4095
+  ],
+  "genes_after_filtering": {
+    "hne": 10390,
+    "tunel": 10426
+  }
+}

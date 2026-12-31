@@ -11,6 +11,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+from src.config import GTF_FILENAME  # noqa: E402
 from src.corrected_analysis import (  # noqa: E402
     DEFAULT_OUTCOMES,
     evaluate_dataset,
@@ -22,7 +23,9 @@ from src.corrected_analysis import (  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assay", choices=["hne", "tunel"], required=True)
-    parser.add_argument("--outcome", help="Phenotype column; defaults to the assay primary endpoint")
+    parser.add_argument(
+        "--outcome", help="Phenotype column; defaults to the assay primary endpoint"
+    )
     parser.add_argument("--quantification", choices=["star", "rsem"], required=True)
     parser.add_argument("--condition-adjusted", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data")
@@ -38,10 +41,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     outcome = args.outcome or DEFAULT_OUTCOMES[args.assay][0]
-    gtf = args.gtf or args.data_dir / "Mus_musculus.GRCm39.115.gtf.gz"
-    mode = "condition_adjusted" if args.condition_adjusted else "raw_outcome"
+    gtf = args.gtf or args.data_dir / GTF_FILENAME
+    mode = "condition_adjusted" if args.condition_adjusted else "raw"
     run_dir = args.output_dir / f"{args.assay}__{outcome}__{args.quantification}__{mode}"
-    cache_dir = args.output_dir / ".model_cache"
 
     dataset, annotations = load_cached_dataset(
         args.data_dir,
@@ -60,11 +62,10 @@ def main() -> int:
         seed=args.seed,
         adjust_condition=args.condition_adjusted,
         n_jobs=args.n_jobs,
-        cache_dir=cache_dir,
         n_bootstrap=args.bootstrap,
         n_permutations=args.permutations,
     )
-    write_analysis_outputs(result, run_dir, args.data_dir)
+    write_analysis_outputs(result, run_dir, args.data_dir, gtf)
     print(json.dumps({row["name"]: row["r2"] for row in _performance(result)}, indent=2))
     print(f"Results written to {run_dir}")
     return 0

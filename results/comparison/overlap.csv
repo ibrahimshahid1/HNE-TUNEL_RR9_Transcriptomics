@@ -1,0 +1,7 @@
+assay,overlap_split,overlap_fit,test_rows,mae
+hne,False,False,80,7.069331762788737
+hne,True,False,3,4.345886030459273
+hne,True,True,337,2.4739468617714864
+tunel,False,False,140,17.73525427395625
+tunel,True,False,17,4.455575305000198
+tunel,True,True,323,7.847423228463456

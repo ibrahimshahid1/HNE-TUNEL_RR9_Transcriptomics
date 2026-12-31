@@ -1,193 +1,75 @@
-# Spaceflight-Induced Retinal Gene Expression Analysis
+# RR-9 retinal RNA and histological injury
 
-A machine learning pipeline for identifying genes associated with spaceflight-induced oxidative stress (HNE) and apoptosis (TUNEL) in mouse retinal tissue using NASA GeneLab transcriptomics data.
+Can retinal RNA expression predict endothelial 4-HNE or TUNEL density in a mouse excluded from training? This repository evaluates that question and replays the prediction and gene-selection steps of the supplied npj notebook.
 
-## Overview
+[Four-page report](results/comparison/RR9-comparison.pdf) · [Interactive report](results/comparison/index.html) (open locally) · [All suite scores](results/corrected/suite_performance.csv) · [Paper and notebook comparison](results/comparison/models.csv) · [Gene membership](results/comparison/gene_membership.csv)
 
-This project analyzes RNA-seq data from NASA's Rodent Research 9 (RR-9) mission to identify gene expression signatures predictive of retinal damage markers. We use an ensemble of regression models to discover genes whose expression correlates with:
+## Findings on the matched mice
 
-- **HNE (4-Hydroxynonenal)**: A marker of lipid peroxidation and oxidative stress
-- **TUNEL**: A marker of cellular apoptosis (programmed cell death)
+The notebook scores are reproducible. They measure performance on held-out rows, with biological overlap in every split. At both maximum scores (HNE 0.99886 and TUNEL 0.99624), **every test mouse was also represented in the fitted model**. The RNA-only models gave much lower scores when a whole mouse was excluded.
 
-### Scientific Background
+| Density | Mice (flight / ground) | Saved notebook median test R² | Fits above 0.9 | Condition-only R² | Highest RNA-only R² | Highest adjusted R² |
+|---|---:|---:|---:|---:|---:|---:|
+| 4-HNE `denEC` | 11 (6 / 5) | 0.485 | 15 / 60 | −0.092 | −0.076 | 0.274 |
+| TUNEL `Density_EC` | 12 (6 / 6) | 0.275 | 10 / 60 | 0.085 | 0.018 | 0.642 |
 
-Spaceflight exposes astronauts to multiple stressors including microgravity, radiation, and altered circadian rhythms. The retina is particularly vulnerable to these stressors, making it critical to understand the molecular pathways involved in spaceflight-induced eye damage.
+Notebook medians summarize rounded scores from five models and 12 splits. The last three columns use pooled leave-one-mouse-out predictions at seed 2026. Maxima across models and quantifications are descriptive, selected after evaluation. Differences cannot be attributed to one change in the pipeline.
 
-## Methods
+For TUNEL, adding RNA to a flight-condition model reduced OLS mean absolute error from 12.92 to 8.21 (STAR) and 8.29 (RSEM). The corresponding R² values were 0.642 and 0.629. Across 12 alternative tuning seeds the medians fell to **0.207 and 0.516**. The RSEM result exceeded the condition baseline for all 12 seeds. Both quantifications use the same mice. For HNE, one mouse contributed 60–75% of the squared-error gain in the leading adjusted models. Treat both findings as exploratory.
 
-### Data Sources
+## Reproduce
 
-| Dataset | Description | Source |
-|---------|-------------|--------|
-| OSD-255 | Mouse retina RNA-seq (RR-9) | [NASA GeneLab](https://osdr.nasa.gov/bio/repo/data/studies/OSD-255) |
-| OSD-557 | HNE immunostaining data | [NASA GeneLab](https://osdr.nasa.gov/bio/repo/data/studies/OSD-557) |
-| OSD-568 | TUNEL assay data | [NASA GeneLab](https://osdr.nasa.gov/bio/repo/data/studies/OSD-568) |
-
-### Analysis Pipeline
-
-```
-1. Data Download → 2. Preprocessing → 3. Model Training → 4. Enrichment → 5. Aggregation
-```
-
-1. **Data Download**: Retrieve RNA-seq counts, metadata, and phenotype data from NASA GeneLab
-2. **Preprocessing**: Filter genes (low counts, non-coding), normalize (TPM), transform (log, standardization)
-3. **Model Training**: Train 5 regression models with hyperparameter tuning
-4. **Enrichment**: Perform GO and KEGG pathway analysis on significant genes
-5. **Aggregation**: Combine results across 12 random seeds for robustness
-
-### Machine Learning Models
-
-| Model | Description |
-|-------|-------------|
-| ElasticNet | L1+L2 regularized linear regression |
-| SVR | Support Vector Regression with linear kernel |
-| Ridge | L2 regularized linear regression |
-| Lasso | L1 regularized linear regression |
-| Linear | Ordinary least squares regression |
-
-### Feature Selection
-
-For each model, we extract important genes using:
-- **PFI**: Permutation Feature Importance
-- **RFE**: Recursive Feature Elimination
-- **Coefficients**: Top positive/negative model weights
-
-Consensus genes are identified by intersecting results across methods and models.
-
-## Installation
-
-### Prerequisites
-- Python 3.10+
-- pip or conda
-
-### Setup
+Use Python 3.12. From the repository root, create an environment and run all 12 subject-level analyses.
 
 ```bash
-# Clone repository
-git clone https://github.com/yourusername/HNE-TUNEL_RR9_Transcriptomics.git
-cd HNE-TUNEL_RR9_Transcriptomics
-
-# Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+python scripts/01_download_data.py --with-biomart
+python scripts/run_all.py --n-jobs 3 --resume
 ```
 
-## Usage
+The download step checks cached files, reads just the metadata table from the NASA archive, and installs each file after validation. The six primary inputs suffice for the corrected suite. The optional BioMart archive is for the historical replay. Use a different `--data-dir` for a fresh download. Pass the same directory to the analysis scripts. No mounted Drive, notebook package installation or live gene queries are needed during fitting.
 
-### Quick Start
+To run one configuration, or rebuild the comparisons from the supplied notebook, use the following commands. The extractor reads saved outputs as data. The replay is a separate Python implementation.
 
 ```bash
-# Run a single experiment (HNE assay, seed 42)
-python scripts/run_all.py --assay hne --seed 42
-
-# Run the full experimental suite (both assays, all 12 seeds)
-python scripts/run_all.py --run-all
+python scripts/06_run_corrected_analysis.py --assay hne --outcome denEC --quantification star --condition-adjusted --output-dir results/single
+python scripts/extract_notebook_results.py ~/Downloads/rr9_notebook_npj.ipynb
+python scripts/replay_notebook.py --biomart data/biomart_mouse_jun2026.tsv --notebook-dir results/notebook --genes
+python scripts/check_seed_sensitivity.py --n-jobs 3
+python scripts/compare_results.py
+python -m pytest -q
+ruff check .
 ```
 
-### Individual Pipeline Steps
+The comparison script expects the complete seed-2026 suite and all preceding comparison inputs. It rebuilds the CSVs. The authored HTML and PDF describe the checked-in run. The HTML lets you switch metrics and inspect individual seed values. Downloaded inputs, user-supplied files, per-mouse outputs and intermediate artifacts stay local.
 
-```bash
-# Step 1: Download and cache data
-python scripts/01_download_data.py
+## Two prediction procedures
 
-# Step 2: Preprocess data
-python scripts/02_preprocess.py --assay hne --seed 42
+| Step | Supplied notebook and replay | Subject-level analysis |
+|---|---|---|
+| Unit | Stack RSEM and STAR, two rows per matched animal | One mouse per row. STAR and RSEM evaluated separately |
+| Screen | Remove missing rows and low counts, use BioMart coding genes, choose 1,000 by mutual information using all labels | Start with 21,681 coding features. Within training splits discard genes with counts ≤100 in ≥80% of mice, use log₂(CPM + 1), select 3, 5 or 8 by F-test, then standardize |
+| Transform | TPM on selected genes. Apply `(x - mean) + 0.01 / (sd + 0.01)` separately to train and test | CPM denominator from the retained library in each sample. Screen and scaling learned only from training mice |
+| Validation | Random 70/30 row split, five-fold R² tuning where applicable, choose the best leave-two-out estimator without refitting | Leave one mouse out. Select by mean inner five-fold MAE. Refit on all outer training mice and predict the held-out animal |
+| Models | OLS, Ridge, Lasso, Elastic net, linear SVR | Same five families with different grids. Compare with training-mean and condition-only baselines |
+| Adjustment | None for the continuous target | Raw or condition-adjusted. Fit flight/ground means in each training split, model residuals from expression, add the two predictions |
+| Genes | Test R² >0.9, test permutation importance and test RFE intersected with top signed coefficients. At least three votes within a seed, union across seeds, then first OLS coefficient list at seed 2 | Screened in at least half of outer folds for at least two families. All families share the same screen. Zero coefficients count as screened. Separate counts record nonzero weights |
 
-# Step 3: Train models
-python scripts/03_train_models.py --assay hne --seed 42
+The additional HNE `sumEC` analysis uses cell count in place of density. Group comparisons use one matched measurement per mouse. The original fixed-prediction bootstrap and rank shuffle are descriptive diagnostics. They do not refit the pipeline, so they cannot establish model significance. Even a leave-one-out mean predictor has perfect negative rank correlation for distinct outcomes.
 
-# Step 4: Run pathway enrichment
-python scripts/04_run_enrichment.py --assay hne --seed 42
+## Evidence and limits
 
-# Step 5: Aggregate results across seeds
-python scripts/05_aggregate_results.py
-```
+- [Casaletto et al., npj Microgravity 12, 102 (2026)](https://doi.org/10.1038/s41526-026-00625-w), Figs. 1–5, Tables 1–3. [Transcribed reference](legacy/paper_reference.json) records the paper's model names and exact gene symbols. The notebook's saved output is not assumed to be the run behind the paper.
+- The paper describes a threshold of 50 or fewer transcripts in at least 80% of samples and z-scaling. The notebook uses counts below 100, with the gene-ID column included in the denominator, and the offset formula above. Table 3 shows 23,419 genes after missingness filtering and 10,389 after coding restriction. Saved outputs show 56,840 after missingness filtering and 10,390 / 10,426 after coding restriction for HNE / TUNEL.
+- The supplied notebook's setup output shows scikit-learn 1.6.1. The paper specifies 1.7.2. With June 2026 BioMart biotypes and release 115 exon-union lengths, both environments reproduced the printed scores, predictions and both final gene sets. For TUNEL at seed 64, Elastic net RFE dropped *Rom1* in both replays. It still qualified at seed 255. The replay uses archived gene symbols in place of MyGene. Convergence warnings occurred in historical regularized fits. The corrected suite logged 24 warnings in non-winning inner candidates and none in selected fits.
+- [NASA OSD-255](https://osdr.nasa.gov/bio/repo/data/studies/OSD-255) has 16 retinal RNA profiles. [OSD-557](https://osdr.nasa.gov/bio/repo/data/studies/OSD-557) matches F15–20 and GC15–19. [OSD-568](https://osdr.nasa.gov/bio/repo/data/studies/OSD-568) also matches GC20. [Ensembl archives](https://www.ensembl.org/info/website/archives/index.html) provide the mouse annotation releases. Using GTF 115 alone also for coding status excludes *Zfp660* and reproduces only 84/120 rounded R² values.
+- The final notebook lists overlap the printed tables by 6/27 HNE and 11/11 TUNEL symbols. None of the primary mouse-level consensus screens intersect the corresponding published or final notebook lists. The selection rules differ. This comparison does not test the paper’s pathway enrichment or CRISP results, establish causal effects, or validate biomarkers in a new cohort.
 
-### Configuration
+## Files and provenance
 
-All experiment parameters are centralized in `src/config.py`:
-
-```python
-SEEDS = [2, 4, 8, 16, 32, 64, 127, 255, 511, 1023, 2047, 4095]  # Random seeds
-N_GENES = 40          # Top genes per model
-TEST_SIZE = 0.30      # Train/test split
-N_FOLDS = 5           # Cross-validation folds
-R2_PERF_THRESH = 0.9  # Minimum R² threshold
-```
-
-## Project Structure
-
-```
-HNE-TUNEL_RR9_Transcriptomics/
-├── src/                      # Source library
-│   ├── __init__.py           # Package initialization
-│   ├── config.py             # Experiment configuration
-│   ├── data_loading.py       # NASA GeneLab API utilities
-│   ├── preprocessing.py      # Gene filtering & transformations
-│   ├── feature_selection.py  # Feature importance methods
-│   ├── models.py             # Regression model implementations
-│   ├── deseq2_utils.py       # Differential expression analysis
-│   ├── visualization.py      # Plotting functions
-│   └── utils.py              # General utilities
-├── scripts/                  # Executable pipeline
-│   ├── 01_download_data.py   # Download data
-│   ├── 02_preprocess.py      # Preprocess data
-│   ├── 03_train_models.py    # Train models
-│   ├── 04_run_enrichment.py  # Pathway enrichment
-│   ├── 05_aggregate_results.py # Aggregate results
-│   └── run_all.py            # Main orchestration
-├── data/                     # Downloaded data (gitignored)
-├── results/                  # Analysis outputs (gitignored)
-├── requirements.txt          # Python dependencies
-├── environment.yml           # Conda environment (alternative)
-└── README.md                 # This file
-```
-
-## Output Files
-
-After running the pipeline, results are saved to `results/`:
-
-```
-results/
-├── hne_seed42/
-│   ├── preprocessed_data.pkl    # Preprocessed data
-│   ├── X_filtered.csv           # Filtered expression matrix
-│   ├── model_results.pkl        # Full model results
-│   ├── performance_metrics.csv  # Model performance
-│   ├── consensus_genes.txt      # Significant genes
-│   └── enrichment/              # Pathway analysis
-│       ├── hne_majority_GO_Biological_Process.csv
-│       ├── hne_majority_KEGG.csv
-│       └── ...
-├── tunel_seed42/
-│   └── ...
-├── aggregated_results.pkl       # Combined results
-└── aggregated_summary.txt       # Human-readable summary
-```
-
-## Dependencies
-
-- **numpy, pandas, scipy**: Core data manipulation
-- **scikit-learn**: Machine learning models
-- **matplotlib, seaborn**: Visualization
-- **mygene, pybiomart**: Gene annotation
-- **pydeseq2**: Differential expression analysis
-- **rnanorm**: TPM normalization
-- **gseapy**: Pathway enrichment
-
-## Citation
-
-If you use this pipeline, please cite the NASA GeneLab data repository:
-
-> NASA GeneLab: Open Science for Life in Space. https://genelab.nasa.gov/
-
-## License
-
-MIT License - See LICENSE file for details.
-
-## Contact
-
-For questions or issues, please open a GitHub issue.
+- `src/corrected_analysis.py` contains alignment, filtering, grids, validation, metrics and output writers. The optimized search reuses transformed inputs only inside one training split and feature count. All 680 predictions and selected settings matched the original XPS commit `de39eec` on the six cached inputs.
+- `results/corrected/<assay>__<outcome>__<quantification>__<mode>/` holds outer predictions, model scores, gene stability and consensus, the QA plot, strict JSON and input hashes. The suite defaults to 2,000 paired resamples and 5,000 fixed-prediction shuffles. Resume checks settings, software, code, source hashes and required outputs.
+- `results/notebook/`, `results/replay/`, `results/sensitivity/` and `results/comparison/` separate saved outputs, refits, alternate seeds and comparisons. See [replay provenance](results/replay/manifest.json) and the [suite manifest](results/corrected/suite_manifest.json) for hashes and versions.
+- [Legacy sources](legacy/README.md) include the pinned Python export and the former modular scripts 02–05 under `legacy/pipeline/`. They are excluded from the default analysis.

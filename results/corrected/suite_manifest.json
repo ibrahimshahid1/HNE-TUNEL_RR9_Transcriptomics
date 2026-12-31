@@ -1,0 +1,29 @@
+{
+  "seed": 2026,
+  "bootstrap": 2000,
+  "permutations": 5000,
+  "code_sha256": "011f1e4417b69e9870694bb682a2157477733198bcb0a82cc1a6d9d44da6f66d",
+  "packages": {
+    "numpy": "2.5.1",
+    "pandas": "2.3.3",
+    "scipy": "1.18.0",
+    "scikit-learn": "1.7.2",
+    "joblib": "1.5.3"
+  },
+  "runs": [
+    "hne__denEC__star__raw",
+    "hne__denEC__star__condition_adjusted",
+    "hne__denEC__rsem__raw",
+    "hne__denEC__rsem__condition_adjusted",
+    "hne__sumEC__star__raw",
+    "hne__sumEC__star__condition_adjusted",
+    "hne__sumEC__rsem__raw",
+    "hne__sumEC__rsem__condition_adjusted",
+    "tunel__Density_EC__star__raw",
+    "tunel__Density_EC__star__condition_adjusted",
+    "tunel__Density_EC__rsem__raw",
+    "tunel__Density_EC__rsem__condition_adjusted"
+  ],
+  "n_runs": 12,
+  "validation": "nested leave-one-biological-subject-out"
+}
