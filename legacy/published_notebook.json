@@ -1,0 +1,32 @@
+{
+  "artifact": "rr9_final_notebook_for_v2.py",
+  "sha256": "2e98b35f4a5477066b84756b8a710e9eaa86abe9b939af9934ab2f5b18e03249",
+  "paper_doi": "10.1038/s41526-026-00625-w",
+  "analysis_role": "historical_provenance_only",
+  "settings": {
+    "seeds": [2, 4, 8, 16, 32, 64, 127, 255, 511, 1023, 2047, 4095],
+    "rna_seq": "notnorm",
+    "rna_seq_definition": "RSEM and STAR vertically concatenated",
+    "hne_outcome": "denEC",
+    "tunel_outcome": "Density_EC",
+    "transformations": ["tpm", "std"],
+    "top_target_associated_genes": 1000,
+    "reported_genes_per_model": 40,
+    "test_fraction": 0.3,
+    "inner_folds": 5,
+    "leave_p_out": 2,
+    "r2_retention_threshold": 0.9,
+    "low_count_filter": {
+      "count": 100,
+      "fraction": 0.8
+    }
+  },
+  "known_legacy_behaviors": [
+    "same biological sample represented by separate RSEM and STAR rows",
+    "target-aware feature selection before train/test splitting",
+    "test set used for permutation importance and RFE",
+    "test R2 used to retain models and gene lists",
+    "training and test matrices transformed independently",
+    "legacy standardization expression does not compute a z score"
+  ]
+}
